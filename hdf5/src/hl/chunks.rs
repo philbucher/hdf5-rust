@@ -67,6 +67,146 @@ pub(crate) fn get_num_chunks(ds: &Dataset) -> Option<usize> {
     }))
 }
 
+#[cfg(feature = "1.10.3")]
+mod v1_10_3 {
+    use super::*;
+    use hdf5_sys::h5d::{H5Dget_chunk_storage_size, H5Dread_chunk, H5Dwrite_chunk};
+
+    fn chunk_offset(ds: &Dataset, offset: &[Ix]) -> Result<Vec<hsize_t>> {
+        ensure!(ds.is_chunked(), "not a chunked dataset");
+        ensure!(
+            offset.len() == ds.ndim(),
+            "chunk offset has {} dimensions, dataset has {}",
+            offset.len(),
+            ds.ndim()
+        );
+        Ok(offset.iter().map(|&o| o as _).collect())
+    }
+
+    pub(crate) fn read_chunk(ds: &Dataset, offset: &[Ix]) -> Result<(Vec<u8>, u32)> {
+        let offset = chunk_offset(ds, offset)?;
+        h5lock!({
+            let mut size: hsize_t = 0;
+            h5try!(H5Dget_chunk_storage_size(ds.id(), offset.as_ptr(), &mut size));
+            ensure!(size > 0, "no chunk stored at offset {:?}", offset);
+
+            let mut buf = vec![0_u8; size as _];
+            let mut filter_mask = 0;
+            #[cfg(not(feature = "2.0.0"))]
+            h5try!(H5Dread_chunk(
+                ds.id(),
+                H5P_DEFAULT,
+                offset.as_ptr(),
+                &mut filter_mask,
+                buf.as_mut_ptr().cast()
+            ));
+            #[cfg(feature = "2.0.0")]
+            {
+                let mut buf_size = buf.len();
+                h5try!(H5Dread_chunk(
+                    ds.id(),
+                    H5P_DEFAULT,
+                    offset.as_ptr(),
+                    &mut filter_mask,
+                    buf.as_mut_ptr().cast(),
+                    &mut buf_size
+                ));
+                buf.truncate(buf_size);
+            }
+            Ok((buf, filter_mask))
+        })
+    }
+
+    pub(crate) fn write_chunk(
+        ds: &Dataset, offset: &[Ix], filter_mask: u32, data: &[u8],
+    ) -> Result<()> {
+        let offset = chunk_offset(ds, offset)?;
+        h5try!(H5Dwrite_chunk(
+            ds.id(),
+            H5P_DEFAULT,
+            filter_mask,
+            offset.as_ptr(),
+            data.len(),
+            data.as_ptr().cast()
+        ));
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod test {
+        use super::*;
+
+        fn bytes(values: &[i32]) -> Vec<u8> {
+            values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+        }
+
+        #[test]
+        fn read_chunk_returns_stored_bytes() {
+            with_tmp_file(|f| {
+                let ds = f.new_dataset::<i32>().shape(5).chunk(2).create("ds").unwrap();
+                ds.write(&[1, 2, 3, 4, 5]).unwrap();
+
+                assert_eq!(read_chunk(&ds, &[0]).unwrap(), (bytes(&[1, 2]), 0));
+                assert_eq!(read_chunk(&ds, &[2]).unwrap(), (bytes(&[3, 4]), 0));
+                // the last chunk is stored whole, padded with the fill value
+                assert_eq!(read_chunk(&ds, &[4]).unwrap(), (bytes(&[5, 0]), 0));
+            })
+        }
+
+        #[test]
+        fn chunks_copied_raw_read_back_through_the_filters() {
+            with_tmp_file(|f| {
+                let data: Vec<i32> = (0..10).collect();
+                let src =
+                    f.new_dataset::<i32>().shape(10).chunk(4).shuffle().create("src").unwrap();
+                src.write(&data).unwrap();
+                let dst =
+                    f.new_dataset::<i32>().shape(10).chunk(4).shuffle().create("dst").unwrap();
+
+                for offset in [0, 4, 8] {
+                    let (raw, filter_mask) = read_chunk(&src, &[offset]).unwrap();
+                    assert_ne!(raw, bytes(&data[offset..(offset + 4).min(10)]));
+                    write_chunk(&dst, &[offset], filter_mask, &raw).unwrap();
+                }
+
+                assert_eq!(dst.read_raw::<i32>().unwrap(), data);
+            })
+        }
+
+        #[test]
+        fn write_chunk_skips_masked_filters() {
+            with_tmp_file(|f| {
+                let ds = f.new_dataset::<i32>().shape(8).chunk(4).shuffle().create("ds").unwrap();
+
+                // bit 0 skips the first filter in the pipeline, the shuffle
+                write_chunk(&ds, &[0], 1, &bytes(&[1, 2, 3, 4])).unwrap();
+                write_chunk(&ds, &[4], 1, &bytes(&[5, 6, 7, 8])).unwrap();
+
+                assert_eq!(read_chunk(&ds, &[0]).unwrap(), (bytes(&[1, 2, 3, 4]), 1));
+                assert_eq!(ds.read_raw::<i32>().unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+            })
+        }
+
+        #[test]
+        fn chunk_access_errors() {
+            with_tmp_file(|f| {
+                let ds = f.new_dataset::<i32>().no_chunk().shape(4).create("contiguous").unwrap();
+                assert_err!(read_chunk(&ds, &[0]), "not a chunked dataset");
+                assert_err!(write_chunk(&ds, &[0], 0, &[0; 16]), "not a chunked dataset");
+
+                let ds = f.new_dataset::<i32>().shape(4).chunk(2).create("chunked").unwrap();
+                assert_err!(
+                    read_chunk(&ds, &[0, 0]),
+                    "chunk offset has 2 dimensions, dataset has 1"
+                );
+                assert_err!(read_chunk(&ds, &[2]), "no chunk stored at offset [2]");
+            })
+        }
+    }
+}
+#[cfg(feature = "1.10.3")]
+pub(crate) use v1_10_3::*;
+
 #[cfg(feature = "1.14.0")]
 mod v1_14_0 {
     use super::*;

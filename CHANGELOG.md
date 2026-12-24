@@ -1,9 +1,11 @@
 # Changelog
 
 ## hdf5 unreleased
+- Added `Dataset::read_chunk` and `Dataset::write_chunk` to read and write a chunk's stored bytes directly, bypassing the filter pipeline
 ## hdf5-derive unreleased
 ## hdf5-types unreleased
 ## hdf5-sys unreleased
+- Added `H5Dget_chunk_storage_size`
 ## hdf5-src unreleased
 
 ## hdf5 0.15.5

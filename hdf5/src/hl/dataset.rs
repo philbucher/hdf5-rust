@@ -117,6 +117,21 @@ impl Dataset {
         crate::hl::chunks::chunk_info(self, index)
     }
 
+    #[cfg(feature = "1.10.3")]
+    /// Reads the stored bytes of the chunk starting at `offset`, bypassing the filter pipeline.
+    ///
+    /// Returns the bytes and the chunk's filter mask, whose set bits mark the skipped filters.
+    pub fn read_chunk(&self, offset: &[Ix]) -> Result<(Vec<u8>, u32)> {
+        crate::hl::chunks::read_chunk(self, offset)
+    }
+
+    #[cfg(feature = "1.10.3")]
+    /// Writes `data` as the stored bytes of the chunk starting at `offset`, bypassing the
+    /// filter pipeline: `data` must already have passed every filter not set in `filter_mask`.
+    pub fn write_chunk(&self, offset: &[Ix], filter_mask: u32, data: &[u8]) -> Result<()> {
+        crate::hl::chunks::write_chunk(self, offset, filter_mask, data)
+    }
+
     /// Returns the chunk shape if the dataset is chunked.
     pub fn chunk(&self) -> Option<Vec<Ix>> {
         self.dcpl().map_or(None, |pl| pl.chunk())
