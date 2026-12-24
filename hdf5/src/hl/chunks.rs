@@ -90,7 +90,7 @@ mod v1_10_3 {
             h5try!(H5Dget_chunk_storage_size(ds.id(), offset.as_ptr(), &mut size));
             ensure!(size > 0, "no chunk stored at offset {:?}", offset);
 
-            let mut buf = vec![0_u8; size as _];
+            let mut buf = vec![0_u8; usize::try_from(size).map_err(|_| "chunk too large")?];
             let mut filter_mask = 0;
             #[cfg(not(feature = "2.0.0"))]
             h5try!(H5Dread_chunk(
