@@ -67,10 +67,10 @@ pub(crate) fn get_num_chunks(ds: &Dataset) -> Option<usize> {
     }))
 }
 
-#[cfg(feature = "1.10.3")]
-mod v1_10_3 {
+#[cfg(feature = "1.10.5")]
+mod v1_10_5 {
     use super::*;
-    use hdf5_sys::h5d::{H5Dget_chunk_storage_size, H5Dread_chunk, H5Dwrite_chunk};
+    use hdf5_sys::h5d::{H5Dget_chunk_info_by_coord, H5Dread_chunk, H5Dwrite_chunk};
 
     fn chunk_offset(ds: &Dataset, offset: &[Ix]) -> Result<Vec<hsize_t>> {
         ensure!(ds.is_chunked(), "not a chunked dataset");
@@ -86,18 +86,25 @@ mod v1_10_3 {
     pub(crate) fn read_chunk(ds: &Dataset, offset: &[Ix]) -> Result<(Vec<u8>, u32)> {
         let offset = chunk_offset(ds, offset)?;
         h5lock!({
-            let mut size: hsize_t = 0;
-            h5try!(H5Dget_chunk_storage_size(ds.id(), offset.as_ptr(), &mut size));
+            // H5Dread_chunk reports a stale filter mask for a chunk just written by H5Dwrite_chunk
+            let (mut filter_mask, mut addr, mut size) = (0, 0, 0);
+            h5try!(H5Dget_chunk_info_by_coord(
+                ds.id(),
+                offset.as_ptr(),
+                &mut filter_mask,
+                &mut addr,
+                &mut size
+            ));
             ensure!(size > 0, "no chunk stored at offset {:?}", offset);
 
             let mut buf = vec![0_u8; usize::try_from(size).map_err(|_| "chunk too large")?];
-            let mut filter_mask = 0;
+            let mut ignored_mask = 0;
             #[cfg(not(feature = "2.0.0"))]
             h5try!(H5Dread_chunk(
                 ds.id(),
                 H5P_DEFAULT,
                 offset.as_ptr(),
-                &mut filter_mask,
+                &mut ignored_mask,
                 buf.as_mut_ptr().cast()
             ));
             #[cfg(feature = "2.0.0")]
@@ -107,7 +114,7 @@ mod v1_10_3 {
                     ds.id(),
                     H5P_DEFAULT,
                     offset.as_ptr(),
-                    &mut filter_mask,
+                    &mut ignored_mask,
                     buf.as_mut_ptr().cast(),
                     &mut buf_size
                 ));
@@ -182,6 +189,8 @@ mod v1_10_3 {
                 write_chunk(&ds, &[0], 1, &bytes(&[1, 2, 3, 4])).unwrap();
                 write_chunk(&ds, &[4], 1, &bytes(&[5, 6, 7, 8])).unwrap();
 
+                // the chunk written last first, which H5Dread_chunk alone gets wrong
+                assert_eq!(read_chunk(&ds, &[4]).unwrap(), (bytes(&[5, 6, 7, 8]), 1));
                 assert_eq!(read_chunk(&ds, &[0]).unwrap(), (bytes(&[1, 2, 3, 4]), 1));
                 assert_eq!(ds.read_raw::<i32>().unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
             })
@@ -204,8 +213,8 @@ mod v1_10_3 {
         }
     }
 }
-#[cfg(feature = "1.10.3")]
-pub(crate) use v1_10_3::*;
+#[cfg(feature = "1.10.5")]
+pub(crate) use v1_10_5::*;
 
 #[cfg(feature = "1.14.0")]
 mod v1_14_0 {

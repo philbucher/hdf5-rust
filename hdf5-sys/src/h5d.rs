@@ -245,13 +245,6 @@ mod hdf5_1_10_0 {
 #[cfg(feature = "1.10.0")]
 pub use self::hdf5_1_10_0::*;
 
-#[cfg(feature = "1.10.2")]
-unsafe extern "C" {
-    pub unsafe fn H5Dget_chunk_storage_size(
-        dset_id: hid_t, offset: *const hsize_t, chunk_bytes: *mut hsize_t,
-    ) -> herr_t;
-}
-
 #[cfg(feature = "1.10.3")]
 unsafe extern "C" {
     #[cfg_attr(not(feature = "2.0.0"), link_name = "H5Dread_chunk")]
