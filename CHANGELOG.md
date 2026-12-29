@@ -3,9 +3,11 @@
 ## hdf5 unreleased
 - Restricted writing of bogus data to files when `FillTime::Never` is set
 - Fixed reading scalars on null dataspaces
+- Added `Dataset::read_chunk` and `Dataset::write_chunk` to read and write a chunk's stored bytes directly, bypassing the filter pipeline (requires HDF5 1.10.3)
 ## hdf5-derive unreleased
 ## hdf5-types unreleased
 ## hdf5-sys unreleased
+- Added `H5Dget_chunk_storage_size`
 ## hdf5-src unreleased
 
 ## hdf5 0.15.5
